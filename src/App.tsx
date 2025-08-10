@@ -29,8 +29,10 @@ import {
   Send as SendIcon,
   AddCircle as MintIcon,
   People as PeopleIcon,
-  PersonAdd as PersonAddIcon
+  PersonAdd as PersonAddIcon,
+  Refresh as RefreshIcon
 } from '@mui/icons-material';
+import { LoadingButton } from '@mui/lab';
 import { 
   getTokenInfo, 
   getBalance, 
@@ -82,49 +84,69 @@ function App() {
   const [users, setUsers] = useState<User[]>([]);
   const [currentUser, setCurrentUser] = useState('');
   const [balance, setBalance] = useState('0');
+  const [userBalance, setUserBalance] = useState('0');
+  const [isLoading, setIsLoading] = useState({
+    app: true,
+    transfer: false,
+    mint: false,
+    users: false
+  });
   const [snackbar, setSnackbar] = useState({ 
     open: false, 
     message: '', 
     severity: 'success' as 'success' | 'error' | 'warning' | 'info' 
   });
-  
-  // Transfer form state
   const [transferTo, setTransferTo] = useState('');
   const [transferAmount, setTransferAmount] = useState('');
-  
-  // Mint form state (admin only)
   const [mintTo, setMintTo] = useState('');
   const [mintAmount, setMintAmount] = useState('');
-  
-  // New user form state
   const [newUsername, setNewUsername] = useState('');
   const [isNewUserAdmin, setIsNewUserAdmin] = useState(false);
 
-  // Load token info and users on component mount
-  useEffect(() => {
-    const loadInitialData = async () => {
-      try {
-        const [info, allUsers] = await Promise.all([
-          getTokenInfo(),
-          getAllUsers()
-        ]);
-        
-        setTokenInfo(info);
-        setUsers(allUsers);
-        
-        // Auto-select admin as current user for demo purposes
-        const admin = allUsers.find(user => user.isAdmin);
-        if (admin) {
-          setCurrentUser(admin.id);
-          setBalance(admin.balance);
-        }
-      } catch (error) {
-        showSnackbar('Error loading data: ' + (error as Error).message, 'error');
+  const handleUserChange = async (event: SelectChangeEvent<string>) => {
+    const userId = event.target.value;
+    setCurrentUser(userId);
+    try {
+      const balance = await getBalance(userId);
+      setUserBalance(balance.balance);
+      setBalance(balance.balance);
+    } catch (error) {
+      showSnackbar((error as Error).message || 'Failed to switch user', 'error');
+    }
+  };
+
+  const init = async () => {
+    try {
+      setIsLoading(prev => ({ ...prev, app: true }));
+      const [info, usersList] = await Promise.all([
+        getTokenInfo(),
+        getAllUsers()
+      ]);
+      
+      setTokenInfo(info);
+      setUsers(usersList);
+      
+      if (usersList.length > 0) {
+        const firstUserId = usersList[0].id;
+        setCurrentUser(firstUserId);
+        const balance = await getBalance(firstUserId);
+        setUserBalance(balance.balance);
+        setBalance(balance.balance);
       }
-    };
-    
-    loadInitialData();
-  }, []);  
+    } catch (error) {
+      console.error('Initialization error:', error);
+      showSnackbar(
+        `Failed to load data: ${(error as Error).message || 'Unknown error'}`,
+        'error'
+      );
+    } finally {
+      setIsLoading(prev => ({ ...prev, app: false }));
+    }
+  };
+
+  useEffect(() => {
+    init();
+  }, []);
 
   const handleTabChange = (event: React.SyntheticEvent, newValue: number) => {
     setTabValue(newValue);
@@ -138,86 +160,21 @@ function App() {
     setSnackbar(prev => ({ ...prev, open: false }));
   };
 
-  const handleTransfer = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!currentUser) return;
-    
-    try {
-      const amount = BigInt(transferAmount);
-      if (amount <= 0) {
-        showSnackbar('Amount must be greater than 0', 'error');
-        return;
-      }
-      
-      await transferTokens(currentUser, transferTo, transferAmount);
-      
-      // Update balances
-      const [sender, receiver] = await Promise.all([
-        getBalance(currentUser),
-        getBalance(transferTo)
-      ]);
-      
-      setBalance(sender.balance);
-      setUsers(prevUsers => 
-        prevUsers.map(user => 
-          user.id === sender.userId ? { ...user, balance: sender.balance } :
-          user.id === receiver.userId ? { ...user, balance: receiver.balance } :
-          user
-        )
-      );
-      
-      setTransferTo('');
-      setTransferAmount('');
-      showSnackbar('Transfer successful!');
-    } catch (error) {
-      showSnackbar((error as Error).message || 'Transfer failed', 'error');
-    }
-  };
-
-  const handleMint = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!currentUser) return;
-    
-    try {
-      const amount = BigInt(mintAmount);
-      if (amount <= 0) {
-        showSnackbar('Amount must be greater than 0', 'error');
-        return;
-      }
-      
-      await mintTokens(currentUser, mintTo, mintAmount);
-      
-      // Update token info and user balance
-      const [info, receiver] = await Promise.all([
-        getTokenInfo(),
-        getBalance(mintTo)
-      ]);
-      
-      setTokenInfo(info);
-      setUsers(prevUsers => 
-        prevUsers.map(user => 
-          user.id === receiver.userId ? { ...user, balance: receiver.balance } : user
-        )
-      );
-      
-      setMintTo('');
-      setMintAmount('');
-      showSnackbar(`Minted ${mintAmount} tokens to ${users.find(u => u.id === mintTo)?.username || 'user'}`);
-    } catch (error) {
-      showSnackbar((error as Error).message || 'Minting failed', 'error');
-    }
-  };
-
-  const formatBalance = (balance: string) => {
+  const formatBalance = (balance: string): string => {
     if (!balance) return '0';
-    const decimals = tokenInfo?.decimals || 18;
-    const divisor = BigInt(10 ** (decimals - 2));
-    return (BigInt(balance) / divisor).toString();
+    try {
+      const decimals = tokenInfo?.decimals || 18;
+      const divisor = BigInt(10 ** (decimals - 2));
+      return (BigInt(balance) / divisor).toString();
+    } catch (error) {
+      console.error('Error formatting balance:', error);
+      return '0';
+    }
   };
 
   const isAdmin = users.find(user => user.id === currentUser)?.isAdmin || false;
   const currentUsername = users.find(user => user.id === currentUser)?.username || 'User';
-  
+    
   const handleCreateUser = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newUsername.trim()) {
@@ -226,13 +183,128 @@ function App() {
     }
     
     try {
+      setIsLoading(prev => ({ ...prev, users: true }));
       const newUser = await createUser(newUsername.trim(), isNewUserAdmin);
       setUsers(prevUsers => [...prevUsers, newUser]);
       setNewUsername('');
       setIsNewUserAdmin(false);
-      showSnackbar(`User ${newUser.username} created successfully!`);
+      showSnackbar(`User ${newUser.username} created successfully!`, 'success');
     } catch (error) {
+      console.error('User creation error:', error);
       showSnackbar((error as Error).message || 'Failed to create user', 'error');
+    } finally {
+      setIsLoading(prev => ({ ...prev, users: false }));
+    }
+  };
+
+  const handleTransfer = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!currentUser || !transferTo) {
+      showSnackbar('Please select a recipient', 'error');
+      return;
+    }
+    
+    try {
+      if (!transferAmount || isNaN(Number(transferAmount)) || Number(transferAmount) <= 0) {
+        showSnackbar('Please enter a valid amount greater than 0', 'error');
+        return;
+      }
+      
+      if (Number(transferAmount) > Number(balance)) {
+        showSnackbar('Insufficient balance', 'error');
+        return;
+      }
+      
+      setIsLoading(prev => ({ ...prev, transfer: true }));
+      
+      const amount = transferAmount.toString();
+      
+      // Make the transfer
+      const transferResult = await transferTokens(currentUser, transferTo, amount);
+      
+      // Update local state with the transfer result
+      setUsers(prevUsers => 
+        prevUsers.map(user => {
+          if (user.id === currentUser) {
+            return { ...user, balance: transferResult.from.newBalance };
+          }
+          if (user.id === transferTo) {
+            return { ...user, balance: transferResult.to.newBalance };
+          }
+          return user;
+        })
+      );
+      
+      // Update the current user's balance
+      setBalance(transferResult.from.newBalance);
+      setUserBalance(transferResult.from.newBalance);
+      
+      // Refresh token info to get updated total supply
+      const info = await getTokenInfo();
+      setTokenInfo(info);
+      
+      setTransferAmount('');
+      setTransferTo('');
+      
+      showSnackbar('Transfer successful!', 'success');
+    } catch (error) {
+      console.error('Transfer error:', error);
+      const errorMessage = (error as Error).message || 'Transfer failed. Please try again.';
+      showSnackbar(errorMessage, 'error');
+    } finally {
+      setIsLoading(prev => ({ ...prev, transfer: false }));
+    }
+  };
+
+  const handleMint = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!currentUser || !mintTo) {
+      showSnackbar('Please select a recipient', 'error');
+      return;
+    }
+    
+    try {
+      if (!mintAmount || isNaN(Number(mintAmount)) || Number(mintAmount) <= 0) {
+        showSnackbar('Please enter a valid amount greater than 0', 'error');
+        return;
+      }
+      
+      setIsLoading(prev => ({ ...prev, mint: true }));
+      
+      const amount = mintAmount.toString();
+      
+      // Make the mint request
+      const mintResult = await mintTokens(currentUser, mintTo, amount);
+      
+      // Update the users list with the new balance
+      setUsers(prevUsers => 
+        prevUsers.map(user => 
+          user.id === mintTo 
+            ? { ...user, balance: mintResult.to.newBalance } 
+            : user
+        )
+      );
+      
+      // Update the current user's balance if they're the recipient
+      if (mintTo === currentUser) {
+        setBalance(mintResult.to.newBalance);
+        setUserBalance(mintResult.to.newBalance);
+      }
+      
+      // Update token info with the new total supply
+      const info = await getTokenInfo();
+      setTokenInfo(info);
+      
+      setMintAmount('');
+      setMintTo('');
+      
+      showSnackbar(`Successfully minted ${formatBalance(amount)} ${info?.symbol || 'tokens'}!`, 'success');
+    } catch (error) {
+      console.error('Minting error:', error);
+      const errorMessage = (error as Error).message || 'Minting failed. Please try again.';
+      showSnackbar(errorMessage, 'error');
+    } finally {
+      setIsLoading(prev => ({ ...prev, mint: false }));
     }
   };
 
@@ -242,18 +314,49 @@ function App() {
         <Toolbar>
           <AccountBalanceWalletIcon sx={{ mr: 2 }} />
           <Typography variant="h6" component="div" sx={{ flexGrow: 1 }}>
-            {tokenInfo?.name || 'Token System'}
+            {tokenInfo?.name || 'Token'} ({tokenInfo?.symbol || 'TKN'})
           </Typography>
-          <Box display="flex" alignItems="center">
-            <Typography variant="body1" sx={{ mr: 2 }}>
-              {currentUsername}
-            </Typography>
-            <Box bgcolor="background.paper" px={2} py={1} borderRadius={1}>
-              <Typography variant="body1" fontWeight="bold">
-                {formatBalance(balance)} {tokenInfo?.symbol || 'TOK'}
-              </Typography>
-            </Box>
-          </Box>
+          <Button 
+            onClick={() => init()} 
+            startIcon={<RefreshIcon />}
+            disabled={isLoading.app}
+            color="inherit"
+            sx={{ mr: 2 }}
+          >
+            Refresh
+          </Button>
+          {currentUser && (
+            <FormControl variant="outlined" size="small" sx={{ minWidth: 200, backgroundColor: 'white', borderRadius: 1, mr: 2 }}>
+              <Select
+                value={currentUser}
+                onChange={handleUserChange}
+                displayEmpty
+                inputProps={{ 'aria-label': 'Select user' }}
+                sx={{
+                  color: 'primary.main',
+                  '& .MuiOutlinedInput-notchedOutline': {
+                    border: 'none',
+                  },
+                  '&:hover .MuiOutlinedInput-notchedOutline': {
+                    border: 'none',
+                  },
+                  '&.Mui-focused .MuiOutlinedInput-notchedOutline': {
+                    border: 'none',
+                  },
+                }}
+              >
+                {users.map((user) => (
+                  <MenuItem key={user.id} value={user.id}>
+                    {user.username} {user.isAdmin ? '(Admin)' : ''}
+                  </MenuItem>
+                ))}
+              </Select>
+            </FormControl>
+          )}
+          
+          <Typography variant="subtitle1" component="div" sx={{ color: 'white' }}>
+            Balance: {userBalance} {tokenInfo?.symbol}
+          </Typography>
         </Toolbar>
       </AppBar>
 
@@ -290,46 +393,109 @@ function App() {
         <TabPanel value={tabValue} index={1}>
           <Paper elevation={3} sx={{ p: 3, mb: 3 }}>
             <Typography variant="h5" gutterBottom>Transfer Tokens</Typography>
-            <Box component="form" onSubmit={handleTransfer} sx={{ maxWidth: 400 }}>
+            <Typography variant="body1" color="textSecondary" gutterBottom>
+              Transfer tokens to another user in the system
+            </Typography>
+            
+            <Box component="form" onSubmit={handleTransfer} sx={{ maxWidth: 400, mt: 3 }}>
               <FormControl fullWidth margin="normal" required>
-                <InputLabel id="transfer-to-label">To</InputLabel>
+                <InputLabel id="transfer-to-label">Recipient</InputLabel>
                 <Select
                   labelId="transfer-to-label"
                   value={transferTo}
                   onChange={(e) => setTransferTo(e.target.value as string)}
-                  label="To"
+                  label="Recipient"
+                  disabled={users.length <= 1}
                 >
-                  {users
-                    .filter(user => user.id !== currentUser)
-                    .map(user => (
-                      <MenuItem key={user.id} value={user.id}>
-                        {user.username} ({formatBalance(user.balance)} {tokenInfo?.symbol})
-                      </MenuItem>
-                    ))}
+                  {users.length <= 1 ? (
+                    <MenuItem disabled>No other users available</MenuItem>
+                  ) : (
+                    users
+                      .filter(user => user.id !== currentUser)
+                      .map(user => (
+                        <MenuItem key={user.id} value={user.id}>
+                          <Box display="flex" justifyContent="space-between" width="100%">
+                            <span>{user.username} {user.isAdmin ? '(Admin)' : ''}</span>
+                            <span>{formatBalance(user.balance)} {tokenInfo?.symbol}</span>
+                          </Box>
+                        </MenuItem>
+                      ))
+                  )}
                 </Select>
+                {users.length <= 1 && (
+                  <Typography variant="caption" color="textSecondary" sx={{ mt: 1, display: 'block' }}>
+                    Add more users from the Users tab to enable transfers
+                  </Typography>
+                )}
               </FormControl>
+              
               <TextField
                 fullWidth
                 type="number"
-                label="Amount"
+                label={`Amount (${tokenInfo?.symbol || 'tokens'})`}
+                variant="outlined"
+                margin="normal"
                 value={transferAmount}
                 onChange={(e) => setTransferAmount(e.target.value)}
-                margin="normal"
+                inputProps={{
+                  min: 1,
+                  step: 'any',
+                }}
+                helperText={`Your balance: ${formatBalance(balance)} ${tokenInfo?.symbol || ''}`}
                 required
-                inputProps={{ min: "1", step: "1" }}
+                disabled={!transferTo}
               />
-              <Button
-                type="submit"
-                variant="contained"
-                color="primary"
-                size="large"
-                fullWidth
-                sx={{ mt: 2 }}
-                startIcon={<SendIcon />}
-                disabled={!transferTo || !transferAmount}
-              >
-                Send
-              </Button>
+              
+              <Box mt={3}>
+                <LoadingButton 
+                  type="submit" 
+                  variant="contained" 
+                  color="primary" 
+                  fullWidth 
+                  size="large"
+                  loading={isLoading.transfer}
+                  loadingPosition="start"
+                  startIcon={<SendIcon />}
+                  disabled={!transferTo || !transferAmount || Number(transferAmount) <= 0 || Number(transferAmount) > Number(balance)}
+                  sx={{
+                    py: 1.5,
+                    fontSize: '1.1rem',
+                    fontWeight: 'bold',
+                    textTransform: 'none',
+                    borderRadius: 2,
+                    boxShadow: 2,
+                    '&:hover': {
+                      boxShadow: 4,
+                    },
+                    '&.MuiLoadingButton-loading': {
+                      backgroundColor: 'primary.main',
+                      opacity: 0.7,
+                    },
+                  }}
+                >
+                  {isLoading.transfer ? 'Processing...' : `Transfer ${transferAmount ? `${transferAmount} ${tokenInfo?.symbol || 'tokens'}` : 'Tokens'}`}
+                </LoadingButton>
+                
+                {transferTo && transferAmount && Number(transferAmount) > 0 && (
+                  <Box mt={2} p={2} bgcolor="action.hover" borderRadius={1}>
+                    <Typography variant="body2" color="text.secondary">
+                      <strong>Transfer Summary:</strong>
+                    </Typography>
+                    <Box display="flex" justifyContent="space-between" mt={1}>
+                      <span>From:</span>
+                      <span>{users.find(u => u.id === currentUser)?.username || 'You'}</span>
+                    </Box>
+                    <Box display="flex" justifyContent="space-between">
+                      <span>To:</span>
+                      <span>{users.find(u => u.id === transferTo)?.username || 'Recipient'}</span>
+                    </Box>
+                    <Box display="flex" justifyContent="space-between">
+                      <span>Amount:</span>
+                      <span>{formatBalance(transferAmount)} {tokenInfo?.symbol || 'tokens'}</span>
+                    </Box>
+                  </Box>
+                )}
+              </Box>
             </Box>
           </Paper>
         </TabPanel>
@@ -338,7 +504,11 @@ function App() {
           <TabPanel value={tabValue} index={2}>
             <Paper elevation={3} sx={{ p: 3, mb: 3 }}>
               <Typography variant="h5" gutterBottom>Mint New Tokens</Typography>
-              <Box component="form" onSubmit={handleMint} sx={{ maxWidth: 400 }}>
+              <Typography variant="body1" color="textSecondary" gutterBottom>
+                As an admin, you can create new tokens and add them to any user's balance
+              </Typography>
+              
+              <Box component="form" onSubmit={handleMint} sx={{ maxWidth: 400, mt: 3 }}>
                 <FormControl fullWidth margin="normal" required>
                   <InputLabel id="mint-to-label">Recipient</InputLabel>
                   <Select
@@ -349,33 +519,91 @@ function App() {
                   >
                     {users.map(user => (
                       <MenuItem key={user.id} value={user.id}>
-                        {user.username} ({formatBalance(user.balance)} {tokenInfo?.symbol})
+                        <Box display="flex" justifyContent="space-between" width="100%">
+                          <span>{user.username} {user.isAdmin ? '(Admin)' : ''}</span>
+                          <span>{formatBalance(user.balance)} {tokenInfo?.symbol}</span>
+                        </Box>
                       </MenuItem>
                     ))}
                   </Select>
                 </FormControl>
+                
                 <TextField
                   fullWidth
                   type="number"
-                  label="Amount to mint"
+                  label={`Amount to mint (${tokenInfo?.symbol || 'tokens'})`}
+                  variant="outlined"
+                  margin="normal"
                   value={mintAmount}
                   onChange={(e) => setMintAmount(e.target.value)}
-                  margin="normal"
+                  inputProps={{
+                    min: 1,
+                    step: 'any',
+                  }}
+                  helperText={`Current total supply: ${tokenInfo ? formatBalance(tokenInfo.totalSupply) : '0'} ${tokenInfo?.symbol || ''}`}
                   required
-                  inputProps={{ min: "1", step: "1" }}
                 />
-                <Button
-                  type="submit"
-                  variant="contained"
-                  color="secondary"
-                  size="large"
-                  fullWidth
-                  sx={{ mt: 2 }}
-                  startIcon={<MintIcon />}
-                  disabled={!mintTo || !mintAmount}
-                >
-                  Mint Tokens
-                </Button>
+                
+                <Box mt={3}>
+                  <LoadingButton
+                    type="submit"
+                    variant="contained"
+                    color="secondary"
+                    size="large"
+                    fullWidth
+                    loading={isLoading.mint}
+                    loadingPosition="start"
+                    startIcon={<MintIcon />}
+                    disabled={!mintTo || !mintAmount || Number(mintAmount) <= 0}
+                    sx={{
+                      py: 1.5,
+                      fontSize: '1.1rem',
+                      fontWeight: 'bold',
+                      textTransform: 'none',
+                      borderRadius: 2,
+                      boxShadow: 2,
+                      '&:hover': {
+                        boxShadow: 4,
+                        backgroundColor: 'secondary.dark',
+                      },
+                      '&.MuiLoadingButton-loading': {
+                        backgroundColor: 'secondary.main',
+                        opacity: 0.7,
+                      },
+                    }}
+                  >
+                    {isLoading.mint ? 'Minting...' : `Mint ${mintAmount ? `${mintAmount} ${tokenInfo?.symbol || 'tokens'}` : 'Tokens'}`}
+                  </LoadingButton>
+                  
+                  {mintTo && mintAmount && Number(mintAmount) > 0 && (
+                    <Box mt={2} p={2} bgcolor="action.hover" borderRadius={1}>
+                      <Typography variant="body2" color="text.secondary">
+                        <strong>Mint Summary:</strong>
+                      </Typography>
+                      <Box display="flex" justifyContent="space-between" mt={1}>
+                        <span>Recipient:</span>
+                        <span>{users.find(u => u.id === mintTo)?.username || 'User'}</span>
+                      </Box>
+                      <Box display="flex" justifyContent="space-between">
+                        <span>Current Balance:</span>
+                        <span>{formatBalance(users.find(u => u.id === mintTo)?.balance || '0')} {tokenInfo?.symbol}</span>
+                      </Box>
+                      <Box display="flex" justifyContent="space-between">
+                        <span>Amount to Mint:</span>
+                        <span>{formatBalance(mintAmount)} {tokenInfo?.symbol}</span>
+                      </Box>
+                      <Box display="flex" justifyContent="space-between" fontWeight="bold" mt={1}>
+                        <span>New Balance:</span>
+                        <span>
+                          {formatBalance(
+                            (BigInt(users.find(u => u.id === mintTo)?.balance || '0') + 
+                            BigInt(mintAmount || '0')).toString()
+                          )} {tokenInfo?.symbol}
+                        </span>
+                      </Box>
+                    </Box>
+                  )}
+                </Box>
               </Box>
             </Paper>
           </TabPanel>
@@ -403,15 +631,23 @@ function App() {
                     />
                   </Box>
                 )}
-                <Button 
+                <LoadingButton 
                   type="submit" 
                   variant="contained" 
                   size="small" 
                   startIcon={<PersonAddIcon />}
+                  loading={isLoading.users}
+                  loadingPosition="start"
                   disabled={!newUsername.trim()}
+                  sx={{
+                    '&.MuiLoadingButton-loading': {
+                      backgroundColor: 'primary.main',
+                      opacity: 0.7,
+                    },
+                  }}
                 >
-                  Add User
-                </Button>
+                  {isLoading.users ? 'Adding...' : 'Add User'}
+                </LoadingButton>
               </Box>
             </Box>
             <TableContainer>
